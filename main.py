@@ -1662,6 +1662,97 @@ WantedBy=multi-user.target
                 return candidate
         return None
 
+    def ensure_windows_firewall_rules(self):
+        """Ensure Windows Defender Firewall permits inbound LAN traffic on ports 5173 and 8080."""
+        if platform.system() != "Windows":
+            return False
+
+        powershell = self.find_powershell()
+        if not powershell:
+            self.after(0, lambda: self.append_log(
+                "[!] No se encontró PowerShell para verificar las reglas del Firewall LAN (puertos 5173, 8080)."
+            ))
+            return False
+
+        rule_name = "NeoPOS_Local_LAN"
+        ps_script = (
+            "$ErrorActionPreference='SilentlyContinue'; "
+            "$pub=@(Get-NetConnectionProfile | Where-Object { \"$($_.NetworkCategory)\" -eq 'Public' }); "
+            "if($pub.Count -gt 0){Write-Output 'PUBLIC_PROFILE'}; "
+            f"$r=Get-NetFirewallRule -Name '{rule_name}'; "
+            "$isAdmin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator); "
+            "if(-not $isAdmin){ if($r){Write-Output 'EXISTS_NO_ADMIN'} else {Write-Output 'MISSING_NO_ADMIN'}; exit 0 }; "
+            "if(-not $r){ "
+            f"New-NetFirewallRule -Name '{rule_name}' -DisplayName 'NeoPOS Local LAN Access' "
+            "-Description 'Permite conexiones de tablets y terminales POS en la misma red Wi-Fi/LAN.' "
+            "-Direction Inbound -Protocol TCP -LocalPort 5173,8080 -Action Allow -Profile Private,Domain -ErrorAction Stop | Out-Null; "
+            "Write-Output 'CREATED' "
+            "} else { "
+            f"Set-NetFirewallRule -Name '{rule_name}' -Enabled True -Action Allow -Profile Private,Domain | Out-Null; "
+            "Write-Output 'UPDATED' }"
+        )
+        try:
+            result = subprocess.run(
+                [powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            tokens = {line.strip() for line in (result.stdout or "").splitlines() if line.strip()}
+            if "PUBLIC_PROFILE" in tokens:
+                self.after(0, lambda: self.append_log(
+                    "[WARN] Red Wi-Fi/Ethernet marcada como 'Pública' en Windows; cámbiala a 'Privada' para permitir tablets y otros PCs en LAN."
+                ))
+            if "CREATED" in tokens or "UPDATED" in tokens:
+                self.after(0, lambda: self.append_log(
+                    "[FIREWALL] Regla LAN NeoPOS_Local_LAN configurada (TCP 5173, 8080; perfiles Private,Domain)."
+                ))
+                return True
+            if "EXISTS_NO_ADMIN" in tokens:
+                self.after(0, lambda: self.append_log(
+                    "[FIREWALL] Regla NeoPOS_Local_LAN ya presente en Windows Firewall."
+                ))
+                return True
+            if "MISSING_NO_ADMIN" in tokens:
+                self.after(0, lambda: self.append_log(
+                    "[WARN] Sin permisos de Administrador para abrir Firewall LAN (TCP 5173, 8080). "
+                    "Si otro PC o tablet no conecta, ejecuta como Admin: "
+                    "New-NetFirewallRule -Name 'NeoPOS_Local_LAN' -DisplayName 'NeoPOS Local LAN Access' "
+                    "-Direction Inbound -Protocol TCP -LocalPort 5173,8080 -Action Allow -Profile Private,Domain"
+                ))
+                return False
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout or "").strip()
+                self.after(0, lambda msg=detail: self.append_log(
+                    f"[!] No se pudo verificar Windows Firewall automáticamente ({msg})."
+                ))
+            return False
+        except Exception as exc:
+            self.after(0, lambda err=str(exc): self.append_log(
+                f"[!] Error configurando Windows Firewall LAN: {err}"
+            ))
+            return False
+
+    @staticmethod
+    def _read_lan_access_summary(install_dir):
+        if not install_dir:
+            return None
+        info_path = os.path.join(install_dir, "backups", "network_info.json")
+        if not os.path.isfile(info_path):
+            return None
+        try:
+            with open(info_path, "r", encoding="utf-8-sig") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                return None
+            ip = str(data.get("ip") or "").strip()
+            mdns = str(data.get("mdns") or "").strip()
+            if not ip and not mdns:
+                return None
+            return {"ip": ip, "mdns": mdns}
+        except Exception:
+            return None
+
     def ensure_docker_ready(self, docker_cli):
         """Start the platform Docker service and wait for a usable daemon."""
         system = platform.system()
@@ -2349,6 +2440,7 @@ WantedBy=multi-user.target
                     docker_cli,
                     os.path.join(install_dir, "docker-compose.yml"),
                 )
+                self.ensure_windows_firewall_rules()
                 self.after(0, lambda: self.append_log("[*] Configurando recuperación automática de servicios..."))
                 self.register_windows_autostart(install_dir)
                 self.create_windows_shortcuts(install_dir)
@@ -2458,6 +2550,7 @@ WantedBy=multi-user.target
                         "Revisa los logs para ver la salida completa."
                     )
                 self.wait_for_local_services(docker_cli, compose_file)
+                self.ensure_windows_firewall_rules()
                 self.register_windows_autostart(install_dir)
                 self.create_windows_shortcuts(install_dir)
             elif platform.system() == "Linux":
@@ -2492,12 +2585,22 @@ WantedBy=multi-user.target
         if credentials_file and os.path.exists(credentials_file):
             credentials_hint += f"\n\nArchivo protegido: {credentials_file}"
             self.open_credentials_btn.configure(state="normal")
+        lan_hint = ""
+        install_path_var = getattr(self, "install_path", None)
+        install_dir = install_path_var.get().strip() if install_path_var is not None else ""
+        lan_info = self._read_lan_access_summary(install_dir)
+        if lan_info:
+            if lan_info.get("ip"):
+                lan_hint += f"\n\nAcceso desde otros PCs / tablets (IP directa): http://{lan_info['ip']}:5173"
+            if lan_info.get("mdns"):
+                lan_hint += f"\nNombre local (mDNS si la red lo soporta): http://{lan_info['mdns']}:5173"
         self.progress_label.configure(text="Instalación completada")
         self.close_btn.configure(state="normal")
         messagebox.showinfo(
             "NeoPOS instalado",
             "Instalación completa. NeoPOS Local está disponible en http://localhost:5173. "
-            "La licencia se activa dentro del programa, después de que los servicios estén listos."
+            "La licencia se activa dentro del programa y luego completarás la configuración guiada (/setup)."
+            + lan_hint
             + credentials_hint,
         )
         webbrowser.open("http://localhost:5173")
