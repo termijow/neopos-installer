@@ -14,19 +14,24 @@ repositorio público `neopos-installer`.
 - GitHub Actions valida el ZIP, compila los ejecutables de Windows y Linux y
   crea la release de GitHub con los alias estables.
 
-## 1. Elegir la versión
+## 1. Elegir la versión (Estable vs Beta `-beta`)
 
 Usa una versión nueva. No reutilices un tag ya publicado.
+
+- **Versión Estable** (ej. `v0.9.0`): actualiza el alias `/releases/latest` y habilita la actualización automática para todos los puntos de venta en producción.
+- **Versión Beta / Canary** (ej. `v0.9.0-beta`): `.github/workflows/build.yml` y `scripts/stamp_neopos_release.py` la detectan por el sufijo `-beta` (también `-rc`, `-alpha`, `-preview`), la publican marcada como **Pre-release** sin sobrescribir `/releases/latest` y dirigen `download_url` específicamente a `/releases/tag/v0.9.0-beta`.
 
 ```bash
 cd /ruta/neopos-installer
 git ls-remote --tags origin 'refs/tags/v*'
 ```
 
-Ejemplo:
+Ejemplo Beta o Estable:
 
 ```bash
-export RELEASE_VERSION=v0.1.22
+export RELEASE_VERSION=v0.9.0-beta
+# o para estable:
+# export RELEASE_VERSION=v0.9.0
 ```
 
 ## 2. Validar `neopos-local`

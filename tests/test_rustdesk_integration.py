@@ -94,20 +94,81 @@ class TestRustDeskIntegration(unittest.TestCase):
                 )
 
     @mock.patch("subprocess.run")
-    def test_configure_rustdesk_unattended_sets_master_password_and_options(self, mock_subproc):
-        mock_subproc.return_value = mock.MagicMock(returncode=0, stdout="", stderr="")
+    def test_configure_rustdesk_unattended_sets_unique_password_and_options(self, mock_subproc):
+        mock_subproc.side_effect = [
+            mock.MagicMock(returncode=0, stdout="", stderr=""),
+            mock.MagicMock(returncode=0, stdout="", stderr=""),
+            mock.MagicMock(returncode=0, stdout="", stderr=""),
+            mock.MagicMock(returncode=0, stdout="123456789\n", stderr=""),
+        ]
         app = mock.MagicMock(spec=main.NeoPOSInstaller)
+        app._rustdesk_password = ""
         fake_exe = os.path.join(self.temp_dir, "RustDesk.exe")
         with open(fake_exe, "w") as f:
             f.write("mock")
 
-        main.NeoPOSInstaller.configure_rustdesk_unattended(app, fake_exe)
-        self.assertEqual(mock_subproc.call_count, 3)
+        main.NeoPOSInstaller.configure_rustdesk_unattended(app, fake_exe, install_dir=self.temp_dir)
+        self.assertEqual(mock_subproc.call_count, 4)
 
         calls = [c[0][0] for c in mock_subproc.call_args_list]
-        self.assertEqual(calls[0], [fake_exe, "--password", main.RUSTDESK_PERMANENT_PASSWORD])
+        self.assertEqual(calls[0][:2], [fake_exe, "--password"])
+        generated_pw = calls[0][2]
+        self.assertGreaterEqual(len(generated_pw), 14)
+        self.assertNotIn("neopossoporte2026!", generated_pw.lower())
         self.assertEqual(calls[1], [fake_exe, "--option", "approve-mode", "password"])
         self.assertEqual(calls[2], [fake_exe, "--option", "verification-method", "use-both-passwords"])
+        self.assertEqual(calls[3], [fake_exe, "--get-id"])
+        self.assertEqual(app._rustdesk_id, "123456789")
+
+    def test_unique_rustdesk_password_per_install_and_not_in_credentials_txt(self):
+        pw_one = main.generate_rustdesk_password()
+        pw_two = main.generate_rustdesk_password()
+        self.assertNotEqual(pw_one, pw_two)
+        self.assertGreaterEqual(len(pw_one), 16)
+
+        install_dir = os.path.join(self.temp_dir, "NeoPOS")
+        backend_dir = os.path.join(install_dir, "local", "backend")
+        os.makedirs(backend_dir, exist_ok=True)
+        with open(os.path.join(backend_dir, ".env.example"), "w", encoding="utf-8") as f:
+            f.write(
+                "APP_ENV=production\n"
+                "DATABASE_URL=postgres://pos:CHANGE_ME@postgres:5432/pos\n"
+                "JWT_SECRET=GENERATED_ON_FIRST_START\n"
+                "LICENSE_SIGNING_SECRET=GENERATED_ON_FIRST_START\n"
+                "ADMIN_PASSWORD=GENERATED_ON_FIRST_START\n"
+                "CASHIER_PASSWORD=GENERATED_ON_FIRST_START\n"
+            )
+        with open(os.path.join(install_dir, "release-manifest.json"), "w", encoding="utf-8") as f:
+            f.write('{"app_version": "v0.9.0-beta"}')
+
+        app = main.NeoPOSInstaller.__new__(main.NeoPOSInstaller)
+        app.credentials_path = None
+        app.local_credentials = {}
+        app.append_log = lambda *_args, **_kwargs: None
+        app._credential_directory = lambda: None
+        app.find_rustdesk_installed = lambda: None
+        app._rustdesk_password = None
+        app._rustdesk_id = "987654321"
+
+        with mock.patch("platform.system", return_value="Linux"):
+            app.ensure_runtime_environment(install_dir)
+
+        env_values = app._read_env_file(os.path.join(backend_dir, ".env"))
+        first_pw = env_values.get("RUSTDESK_UNATTENDED_PASSWORD", "")
+        self.assertGreaterEqual(len(first_pw), 14)
+        self.assertEqual(env_values.get("RUSTDESK_ID"), "987654321")
+
+        with open(os.path.join(install_dir, "admin-credentials.txt"), encoding="utf-8") as creds_file:
+            creds_text = creds_file.read()
+        self.assertNotIn(first_pw, creds_text)
+        self.assertNotIn("RUSTDESK", creds_text.upper())
+
+        # Subsequent run / upgrade preserves the existing unique password
+        app._rustdesk_password = None
+        with mock.patch("platform.system", return_value="Linux"):
+            app.ensure_runtime_environment(install_dir)
+        env_values_after = app._read_env_file(os.path.join(backend_dir, ".env"))
+        self.assertEqual(env_values_after.get("RUSTDESK_UNATTENDED_PASSWORD"), first_pw)
 
     @mock.patch("platform.system", return_value="Windows")
     def test_ensure_rustdesk_error_does_not_raise(self, mock_system):

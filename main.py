@@ -48,9 +48,21 @@ RUSTDESK_WINDOWS_DOWNLOAD_URL = (
 RUSTDESK_CONFIGURED_EXE_NAME = (
     f"rustdesk-host={RUSTDESK_SERVER_HOST},key={RUSTDESK_SERVER_KEY}.exe"
 )
-RUSTDESK_PERMANENT_PASSWORD = os.environ.get(
-    "NEOPOS_RUSTDESK_PASSWORD", "NeoPOSSoporte2026!"
+RUSTDESK_PERMANENT_PASSWORD = os.environ.get("NEOPOS_RUSTDESK_PASSWORD", "").strip()
+LEGACY_RUSTDESK_PASSWORDS = {
+    "neopossoporte2026!",
+    "neosoporte2026!",
+    "changeme",
+    "generated_on_first_start",
+}
+_RUSTDESK_PASSWORD_ALPHABET = (
+    "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%*"
 )
+
+
+def generate_rustdesk_password(length: int = 16) -> str:
+    """Generate a unique per-installation unattended RustDesk password."""
+    return "".join(secrets.choice(_RUSTDESK_PASSWORD_ALPHABET) for _ in range(length))
 REQUIRED_RELEASE_MEMBERS = {
     "start.ps1",
     "docker-compose.yml",
@@ -1013,6 +1025,30 @@ class NeoPOSInstaller(ctk.CTk):
                 self._write_env_value(backend_env, key, fallback)
                 backend_values[key] = fallback
 
+        # Unique per-installation unattended RustDesk credentials synced strictly to SUPER_ADMIN in Cloud
+        existing_rd_pw = backend_values.get("RUSTDESK_UNATTENDED_PASSWORD", "").strip()
+        if not existing_rd_pw or existing_rd_pw.lower() in LEGACY_RUSTDESK_PASSWORDS:
+            rd_password = self.resolve_rustdesk_unattended_password(install_dir)
+            self._write_env_value(backend_env, "RUSTDESK_UNATTENDED_PASSWORD", rd_password)
+            backend_values["RUSTDESK_UNATTENDED_PASSWORD"] = rd_password
+            if platform.system() == "Windows":
+                installed_rd = self.find_rustdesk_installed()
+                if installed_rd:
+                    self.configure_rustdesk_unattended(installed_rd, self.append_log, password=rd_password)
+        else:
+            self._rustdesk_password = existing_rd_pw
+
+        if not backend_values.get("RUSTDESK_ID", "").strip():
+            cached_id = getattr(self, "_rustdesk_id", "")
+            detected_id = cached_id if isinstance(cached_id, str) and cached_id.strip() else ""
+            if not detected_id and platform.system() == "Windows":
+                installed_rd = self.find_rustdesk_installed()
+                if installed_rd:
+                    detected_id = self.detect_rustdesk_id(installed_rd)
+            if detected_id:
+                self._write_env_value(backend_env, "RUSTDESK_ID", detected_id)
+                backend_values["RUSTDESK_ID"] = detected_id
+
         self._write_credentials_files(install_dir, backend_values)
 
     def ensure_release_images(self, docker_cli, install_dir):
@@ -1532,15 +1568,80 @@ WantedBy=multi-user.target
                 continue
         return None
 
-    def configure_rustdesk_unattended(self, rustdesk_exe, log_func=None):
-        """Configure RustDesk for unattended 1-click remote access using permanent master password."""
+    @staticmethod
+    def resolve_rustdesk_password_from_env(install_dir=None, app=None):
+        """Resolve an existing unique unattended password or generate a fresh per-install one."""
+        env_override = os.environ.get("NEOPOS_RUSTDESK_PASSWORD", "").strip()
+        if env_override:
+            return env_override
+        if app is not None:
+            cached = getattr(app, "_rustdesk_password", None)
+            if isinstance(cached, str) and cached.strip() and cached.strip().lower() not in LEGACY_RUSTDESK_PASSWORDS:
+                return cached.strip()
+
+        candidate_dirs = []
+        if isinstance(install_dir, str) and install_dir.strip():
+            candidate_dirs.append(install_dir.strip())
+        candidate_dirs.append(os.path.join(os.path.expanduser("~"), "NeoPOS"))
+        candidate_dirs.append(LINUX_RUNTIME_DIR)
+        for directory in candidate_dirs:
+            env_path = os.path.join(directory, "local", "backend", ".env")
+            values = NeoPOSInstaller._read_env_file(env_path)
+            stored = values.get("RUSTDESK_UNATTENDED_PASSWORD", "").strip()
+            if stored and stored.lower() not in LEGACY_RUSTDESK_PASSWORDS:
+                if app is not None:
+                    try:
+                        app._rustdesk_password = stored
+                    except Exception:
+                        pass
+                return stored
+
+        generated = generate_rustdesk_password()
+        if app is not None:
+            try:
+                app._rustdesk_password = generated
+            except Exception:
+                pass
+        return generated
+
+    def resolve_rustdesk_unattended_password(self, install_dir=None):
+        """Instance wrapper returning the unique per-installation RustDesk unattended password."""
+        return NeoPOSInstaller.resolve_rustdesk_password_from_env(install_dir=install_dir, app=self)
+
+    @staticmethod
+    def detect_rustdesk_id(rustdesk_exe):
+        """Query the installed RustDesk client for its unique terminal ID."""
+        if not rustdesk_exe or not os.path.isfile(rustdesk_exe):
+            return ""
+        try:
+            res = subprocess.run(
+                [rustdesk_exe, "--get-id"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            if res.returncode == 0:
+                candidate = (res.stdout or "").strip()
+                if re.fullmatch(r"[A-Za-z0-9_-]{6,32}", candidate):
+                    return candidate
+        except Exception:
+            pass
+        return ""
+
+    def configure_rustdesk_unattended(self, rustdesk_exe, log_func=None, password=None, install_dir=None):
+        """Configure RustDesk for unattended 1-click remote access using a unique per-install password."""
         if not rustdesk_exe or not os.path.isfile(rustdesk_exe):
             return
         log = log_func or (lambda m: None)
         try:
-            # 1. Configure permanent password
+            resolved_password = (
+                password.strip()
+                if isinstance(password, str) and password.strip()
+                else NeoPOSInstaller.resolve_rustdesk_password_from_env(install_dir=install_dir, app=self)
+            )
+            # 1. Configure unique unattended password (never shared globally across clients)
             subprocess.run(
-                [rustdesk_exe, "--password", RUSTDESK_PERMANENT_PASSWORD],
+                [rustdesk_exe, "--password", resolved_password],
                 capture_output=True,
                 text=True,
                 timeout=15,
@@ -1559,7 +1660,15 @@ WantedBy=multi-user.target
                 text=True,
                 timeout=15,
             )
-            log("[+] RustDesk configurado para acceso desatendido (1 clic con contraseña de soporte).")
+            detected_id = NeoPOSInstaller.detect_rustdesk_id(rustdesk_exe)
+            if detected_id:
+                try:
+                    self._rustdesk_id = detected_id
+                except Exception:
+                    pass
+                log(f"[+] RustDesk configurado con clave única (ID: {detected_id}; visible solo para Super Admin en NeoPOS Cloud).")
+            else:
+                log("[+] RustDesk configurado con clave única para acceso desatendido (visible solo para Super Admin en NeoPOS Cloud).")
         except Exception as e:
             log(f"[!] No se pudo configurar el acceso desatendido de RustDesk: {e}")
 
