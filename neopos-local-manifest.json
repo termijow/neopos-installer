@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "app_version": "v0.9.1-beta",
+  "app_version": "v0.9.2-beta",
   "database_migration": "additive",
   "breaking_changes": false,
-  "release_notes": "NeoPOS Beta Release v0.9.1-beta: Retiro de Spotify de la interfaz, consola limpia para Cajero (cero errores 403 y cero warnings de keys duplicadas), validación de cantidad negativa en inventario, fin de aperturas de caja fantasma por $0 en auditoría, licencias reversibles (En mora / Pausar / Reactivar) con soporte Ed25519, mDNS unificado en puerto 80 (http://neopos.local), audio /display con timbre reforzado y favicon oficial NeoPOS.",
+  "release_notes": "NeoPOS Beta Release v0.9.2-beta: Datos reales del comprador (nombre, NIT/CC y correo) persistidos e hidratados desde sync_queue para tirillas electrónicas POS y hardware ESC/POS (sin caer en Consumidor Final), y botón Anular Venta en /order-history con motivo obligatorio, auditoría, reintegro de inventario y doble confirmación + guía de Nota Crédito DIAN (soporte NeoPOS +57 350 4088855).",
   "auto_update_enabled": false,
   "data_policy": {
     "persistent_volumes": [
@@ -13,13 +13,13 @@
     ],
     "update_strategy": "preserve-volumes-and-backup-before-start"
   },
-  "version": "v0.9.1-beta",
-  "notes": "NeoPOS Beta Release v0.9.1-beta: Retiro de Spotify de la interfaz, consola limpia para Cajero (cero errores 403 y cero warnings de keys duplicadas), validación de cantidad negativa en inventario, fin de aperturas de caja fantasma por $0 en auditoría, licencias reversibles (En mora / Pausar / Reactivar) con soporte Ed25519, mDNS unificado en puerto 80 (http://neopos.local), audio /display con timbre reforzado y favicon oficial NeoPOS.",
-  "download_url": "https://github.com/termijow/neopos-installer/releases/tag/v0.9.1-beta",
+  "version": "v0.9.2-beta",
+  "notes": "NeoPOS Beta Release v0.9.2-beta: Datos reales del comprador (nombre, NIT/CC y correo) persistidos e hidratados desde sync_queue para tirillas electrónicas POS y hardware ESC/POS (sin caer en Consumidor Final), y botón Anular Venta en /order-history con motivo obligatorio, auditoría, reintegro de inventario y doble confirmación + guía de Nota Crédito DIAN (soporte NeoPOS +57 350 4088855).",
+  "download_url": "https://github.com/termijow/neopos-installer/releases/tag/v0.9.2-beta",
   "download_urls": {
-    "windows": "https://github.com/termijow/neopos-installer/releases/download/v0.9.1-beta/NeoPOS-Installer-v0.9.1-beta.exe",
-    "linux": "https://github.com/termijow/neopos-installer/releases/download/v0.9.1-beta/NeoPOS-Installer-Linux-v0.9.1-beta",
-    "windows_versioned": "https://github.com/termijow/neopos-installer/releases/download/v0.9.1-beta/NeoPOS-Installer-v0.9.1-beta.exe",
-    "linux_versioned": "https://github.com/termijow/neopos-installer/releases/download/v0.9.1-beta/NeoPOS-Installer-Linux-v0.9.1-beta"
+    "windows": "https://github.com/termijow/neopos-installer/releases/download/v0.9.2-beta/NeoPOS-Installer-v0.9.2-beta.exe",
+    "linux": "https://github.com/termijow/neopos-installer/releases/download/v0.9.2-beta/NeoPOS-Installer-Linux-v0.9.2-beta",
+    "windows_versioned": "https://github.com/termijow/neopos-installer/releases/download/v0.9.2-beta/NeoPOS-Installer-v0.9.2-beta.exe",
+    "linux_versioned": "https://github.com/termijow/neopos-installer/releases/download/v0.9.2-beta/NeoPOS-Installer-Linux-v0.9.2-beta"
   }
 }
