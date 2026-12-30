@@ -31,6 +31,20 @@ class SecurityRegressionTests(unittest.TestCase):
         self.assertIn("PERSISTENT_VOLUME_MOUNTS", source)
         self.assertNotIn('"down", "-v"', source)
 
+    def test_linux_override_compose_is_preserved_and_passed(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("docker-compose.override.yml", source)
+        self.assertIn("runtime_override", source)
+        self.assertIn("compose_args", source)
+
+    def test_linux_ci_uses_baseline_x86_64_python_without_avx(self):
+        workflow = (ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8")
+        linux_section = workflow.split("build-linux:")[1].split("release:")[0]
+        self.assertIn("runs-on: ubuntu-22.04", linux_section)
+        self.assertNotIn("actions/setup-python", linux_section)
+        self.assertIn("objdump -d", linux_section)
+        self.assertIn("update-linux.sh", linux_section)
+
 
 if __name__ == "__main__":
     unittest.main()

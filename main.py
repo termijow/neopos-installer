@@ -1393,6 +1393,27 @@ foreach ($pp in $programsPaths) {{
             )
 
         compose_file = os.path.join(LINUX_RUNTIME_DIR, "docker-compose.yml")
+        source_override = os.path.join(install_dir, "docker-compose.override.yml")
+        runtime_override = os.path.join(LINUX_RUNTIME_DIR, "docker-compose.override.yml")
+        has_override = False
+        if os.path.isfile(source_override):
+            self.run_process(
+                [
+                    "install", "-o", "root", "-g", "root", "-m", "0644",
+                    source_override,
+                    runtime_override,
+                ],
+                privileged=True,
+                check=True,
+            )
+            has_override = True
+        elif os.path.isfile(runtime_override):
+            has_override = True
+
+        compose_args = f"-f {compose_file}"
+        if has_override:
+            compose_args += f" -f {runtime_override}"
+
         unit = f"""[Unit]
 Description=NeoPOS Local Services
 Requires=docker.service
@@ -1401,8 +1422,8 @@ After=docker.service
 [Service]
 Type=oneshot
 WorkingDirectory={LINUX_RUNTIME_DIR}
-ExecStart=/usr/bin/docker compose -p {LOCAL_COMPOSE_PROJECT} -f {compose_file} up -d --remove-orphans
-ExecStop=/usr/bin/docker compose -p {LOCAL_COMPOSE_PROJECT} -f {compose_file} stop
+ExecStart=/usr/bin/docker compose --profile linux-mdns -p {LOCAL_COMPOSE_PROJECT} {compose_args} up -d --remove-orphans
+ExecStop=/usr/bin/docker compose --profile linux-mdns -p {LOCAL_COMPOSE_PROJECT} {compose_args} stop
 RemainAfterExit=yes
 UMask=0077
 NoNewPrivileges=true
@@ -2234,6 +2255,10 @@ WantedBy=multi-user.target
         compose_file = os.path.join(install_dir, "docker-compose.yml")
         if not os.path.exists(compose_file):
             return
+        compose_file_args = ["-f", compose_file]
+        override_file = os.path.join(install_dir, "docker-compose.override.yml")
+        if os.path.isfile(override_file):
+            compose_file_args.extend(["-f", override_file])
 
         docker_cli = self.find_docker_cli()
         if not docker_cli:
@@ -2248,7 +2273,7 @@ WantedBy=multi-user.target
 
         start_db = self.run_docker_process(
             docker_cli,
-            ["compose", "-p", "neopos-local", "-f", compose_file, "up", "-d", "postgres"],
+            ["compose", "-p", "neopos-local", *compose_file_args, "up", "-d", "postgres"],
             capture_output=True,
             text=True,
         )
@@ -2266,8 +2291,7 @@ WantedBy=multi-user.target
                     "compose",
                     "-p",
                     "neopos-local",
-                    "-f",
-                    compose_file,
+                    *compose_file_args,
                     "exec",
                     "-T",
                     "postgres",

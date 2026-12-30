@@ -58,28 +58,40 @@ jobs:
           dist/NeoPOS-Offline-Bundle-${{ github.ref_name }}.zip
 
   build-linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
     - uses: actions/checkout@v4
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.11'
-    - name: Install dependencies
+    - name: Install baseline x86-64 system Python (no AVX/AVX2/FMA) and build tools
       run: |
-        python -m pip install --upgrade pip
-        pip install pyinstaller
-        pip install customtkinter
+        sudo apt-get update
+        sudo apt-get install -y python3 python3-venv python3-pip python3-tk binutils
+        /usr/bin/python3 --version
+        /usr/bin/python3 -m venv .venv
+        .venv/bin/python -m pip install --upgrade pip
+        .venv/bin/pip install pyinstaller customtkinter
+    - name: Verify bundled libpython has no AVX/AVX2/FMA/BMI/AES instructions (baseline x86-64)
+      run: |
+        LIBPY=$(.venv/bin/python -c "import sysconfig, os; print(os.path.join(sysconfig.get_config_var('LIBDIR'), sysconfig.get_config_var('LDLIBRARY')))")
+        echo "Inspecting $LIBPY for non-baseline x86-64 instructions..."
+        if objdump -d "$LIBPY" | grep -E '\b(vmov|vpxor|vzeroupper|vpadd|vfmadd|aesenc|aesdec|bzhi|andn|mulx)\b' | head -n 5 | grep -q .; then
+          echo "ERROR: $LIBPY contains AVX/AVX2/FMA/BMI/AES instructions that crash with SIGILL on older CPUs!"
+          exit 1
+        fi
+        echo "OK: $LIBPY is baseline x86-64 compatible."
     - name: Test Linux installer behavior
-      run: python -m unittest discover -s tests -v
+      run: .venv/bin/python -m unittest discover -s tests -v
     - name: Validate and stamp production package
       env:
         RELEASE_VERSION: ${{ github.ref_name }}
-      run: python scripts/stamp_neopos_release.py neopos-local.zip neopos-local-manifest.json
+      run: .venv/bin/python scripts/stamp_neopos_release.py neopos-local.zip neopos-local-manifest.json
     - name: Build with PyInstaller
-      run: python -m PyInstaller --clean --onefile --windowed --add-data "neopos-local.zip:." --name "NeoPOS-Installer-Linux-${{ github.ref_name }}" main.py
+      run: .venv/bin/python -m PyInstaller --clean --onefile --windowed --add-data "neopos-local.zip:." --name "NeoPOS-Installer-Linux-${{ github.ref_name }}" main.py
     - name: Build uninstaller with PyInstaller
-      run: python -m PyInstaller --clean --onefile --windowed --name "NeoPOS-Uninstaller-Linux-${{ github.ref_name }}" uninstaller.py
+      run: .venv/bin/python -m PyInstaller --clean --onefile --windowed --name "NeoPOS-Uninstaller-Linux-${{ github.ref_name }}" uninstaller.py
+    - name: Prepare zero-Python Bash fallback updater for Linux
+      run: |
+        cp scripts/update-linux.sh "dist/NeoPOS-Update-Linux-${{ github.ref_name }}.sh"
+        chmod +x "dist/NeoPOS-Update-Linux-${{ github.ref_name }}.sh"
     - name: Upload Artifact
       uses: actions/upload-artifact@v4
       with:
@@ -87,6 +99,7 @@ jobs:
         path: |
           dist/NeoPOS-Installer-Linux-${{ github.ref_name }}
           dist/NeoPOS-Uninstaller-Linux-${{ github.ref_name }}
+          dist/NeoPOS-Update-Linux-${{ github.ref_name }}.sh
 
   release:
     needs: [build-windows, build-linux]
